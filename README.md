@@ -55,7 +55,11 @@ Na **primeira vez** que um resumo é gerado, o modelo precisa ser baixado e carr
 
 ### Painel
 
-![Painel do Alimenta+](Docs/prints/painel1.png e painel2.png)
+### Painel
+
+![Painel do Alimenta+ (parte 1)](Docs/prints/painel1.png)
+
+![Painel do Alimenta+ (parte 2)](Docs/prints/painel2.png)
 
 ### Exemplo de resumo gerado
 
