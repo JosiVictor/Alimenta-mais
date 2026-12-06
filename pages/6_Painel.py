@@ -197,4 +197,4 @@ with st.expander("Resumos já gerados"):
         st.dataframe(historico, hide_index=True, use_container_width=True)
         st.download_button("⬇️ Baixar resumos em CSV", historico.to_csv(index=False).encode("utf-8"), "resumos_alimenta_mais.csv", "text/csv")
 
-st.caption("Alimenta+ contribui para o ODS 2 (Fome Zero) e o ODS 12 (Consumo e Produção Responsáveis, meta 12.3).")
+st.caption("Alimenta+ · ODS 2, ODS 12 e ODS 17")
