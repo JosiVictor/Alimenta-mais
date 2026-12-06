@@ -3,7 +3,7 @@ import streamlit as st
 from alimenta import cliente_api, config, llm_prep
 
 st.set_page_config(page_title="Assistente LLM | Alimenta+", page_icon="🤖", layout="wide")
-st.title("🤖 Assistente com LLM local")
+st.title("🤖 Assistente com LLM")
 
 uf = st.selectbox("Estado", sorted(config.ESTADOS), format_func=lambda s: f"{s} - {config.ESTADOS[s]}")
 estado = config.ESTADOS[uf]

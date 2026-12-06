@@ -1,12 +1,17 @@
 import pandas as pd
 import streamlit as st
 
-from alimenta import cliente_api, config
+from alimenta import cliente_api, config, urgencia
 
 st.set_page_config(page_title="Painel | Alimenta+", page_icon="📈", layout="wide")
 st.title("📈 Painel")
+st.write(
+    "Este painel mostra o caminho completo dos dados do Alimenta+: o que foi coletado, onde há notícias "
+    "de urgência sem organização cadastrada e o resumo feito pelo modelo de linguagem local."
+)
 
 
+# ------------------------------------------------------------ atualizar dados (todos os estados de uma vez)
 def coletar_todos_os_estados() -> tuple[int, list[str]]:
     estados = list(config.ESTADOS)
     barra = st.progress(0.0, text="Começando...")
@@ -23,7 +28,10 @@ def coletar_todos_os_estados() -> tuple[int, list[str]]:
 
 with st.container(border=True):
     st.markdown("**Atualizar os dados do painel**")
-    st.caption("Busca as notícias dos 11 estados")
+    st.caption(
+        "Busca as notícias dos 11 estados de uma vez: as sobre desperdício e doação e as de urgência "
+        "(fome, calamidades, emergências)."
+    )
     if st.button("🔄 Buscar notícias de todos os estados"):
         novas, falhas = coletar_todos_os_estados()
         st.session_state["aviso_coleta"] = (novas, falhas)
@@ -37,38 +45,46 @@ with st.container(border=True):
 orgs = cliente_api.organizacoes()
 pontos = cliente_api.pontos()
 noticias = cliente_api.noticias()
-noticias_estado = noticias[noticias["UF"].isin(config.ESTADOS)]
+noticias_estado = noticias[noticias["UF"].isin(config.ESTADOS)].copy()
+noticias_estado["Urgente"] = urgencia.marcar(noticias_estado["Título"])
 orgs_estado = orgs[orgs["UF"].isin(config.ESTADOS)]
 
 # ------------------------------------------------------------ 1. caminho dos dados
 st.subheader("1. O caminho dos dados")
 c1, c2, c3, c4 = st.columns(4)
 c1.metric("1. Coleta de notícias", len(noticias_estado), f"{len(orgs)} organizações", delta_color="off")
-c2.metric("2. Pontos no mapa (sem repetições)", len(pontos))
-c3.metric("3. Estados com notícias", noticias_estado["UF"].nunique(), f"{orgs_estado['UF'].nunique()} com organizações", delta_color="off")
+c2.metric("2. Pontos no mapa", len(pontos))
+c3.metric(
+    "3. Estados com notícias",
+    noticias_estado["UF"].nunique(),
+    f"{orgs_estado['UF'].nunique()} com organizações",
+    delta_color="off",
+)
 resumos_todos = cliente_api.resumos()
-c4.metric("4. Resumos gerados pela IA", len(resumos_todos))
+c4.metric("4. Resumos da IA", len(resumos_todos))
 st.caption(
-    "Coleta: API do IBGE e feed de notícias, guardados em CSV.\n\n"
-    "Preparação: validação e remoção de repetidos.\n\n"
-    "Análise: cobertura por estado.\n\n"
-    "IA: resumo das notícias com um modelo que roda no próprio computador."
+    "Coleta: API do IBGE e feed de notícias, guardados em CSV. Preparação: validação e remoção de repetidos. "
+    "Análise: urgência e cobertura por estado. IA: resumo das notícias com um modelo que roda no próprio computador."
 )
 
 # ------------------------------------------------------------ 2. os dados
 st.subheader("2. Os dados coletados")
 col_a, col_b = st.columns(2)
 with col_a:
-    st.markdown("**Organizações por estado e tipo**")
+    st.markdown("**Excedente × Doação por estado**")
     por_estado = orgs[orgs["UF"] != config.NACIONAL]
     if por_estado.empty:
         st.info("Sem organizações estaduais.")
     else:
-        st.bar_chart(por_estado.groupby(["UF", "Tipo"]).size().unstack(fill_value=0))
+        tabela = por_estado.groupby(["UF", "Tipo"]).size().unstack(fill_value=0)
+        try:
+            st.bar_chart(tabela, stack=False)  # barras lado a lado
+        except TypeError:  # versões antigas do Streamlit não têm o parâmetro stack
+            st.bar_chart(tabela)
 with col_b:
     st.markdown("**Notícias coletadas por estado**")
     if noticias_estado.empty:
-        st.info("Ainda não há notícias com estado. Colete na página Notícias.")
+        st.info("Ainda não há notícias com estado. Clique em “Buscar notícias de todos os estados” no topo.")
     else:
         st.bar_chart(noticias_estado.groupby("UF").size())
 
@@ -79,92 +95,106 @@ if fontes.empty:
 else:
     st.bar_chart(fontes)
 
-# ------------------------------------------------------------ 3. insight de cobertura
-st.subheader("3. Insight: onde falta organização?")
+# ------------------------------------------------------------ 3. insight + resumo
+st.subheader("3. Onde agir primeiro: notícias urgentes e resumo com IA")
 st.write(
-    "Aqui cruzamos dois dados de cada estado: **quantas notícias** sobre desperdício e doação foram coletadas "
-    "(sinal de que o assunto está em evidência) e **quantas organizações** estão cadastradas. "
-    "Estado com muita notícia e nenhuma organização é um lugar onde vale procurar parceiros."
+    "O painel procura, nas manchetes de cada estado, sinais de **urgência alimentar** (enchentes, estiagem, "
+    "emergência, “passam fome”, insegurança alimentar...) e cruza com as **organizações cadastradas**. "
+    "Estado com notícia urgente e nenhuma organização é onde vale agir primeiro."
 )
 
 cobertura = pd.DataFrame({"UF": list(config.ESTADOS)})
 cobertura["Estado"] = cobertura["UF"].map(config.ESTADOS)
-cobertura["Organizações"] = cobertura["UF"].map(orgs_estado.groupby("UF").size()).fillna(0).astype(int)
 cobertura["Notícias"] = cobertura["UF"].map(noticias_estado.groupby("UF").size()).fillna(0).astype(int)
+cobertura["Urgentes"] = cobertura["UF"].map(noticias_estado.groupby("UF")["Urgente"].sum()).fillna(0).astype(int)
+cobertura["Organizações"] = cobertura["UF"].map(orgs_estado.groupby("UF").size()).fillna(0).astype(int)
+
+ALTA = "⚠️ Alta: urgência e nenhuma organização"
+ATENCAO = "Atenção: urgência, com organização"
+SEM = "Sem sinal de urgência"
 
 
-def situacao(linha) -> str:
-    if linha["Notícias"] == 0:
-        return "Sem notícias coletadas"
-    if linha["Organizações"] == 0:
-        return "⚠️ Sem organização cadastrada"
-    return "Com organização"
+def prioridade(linha) -> str:
+    if linha["Urgentes"] == 0:
+        return SEM
+    return ALTA if linha["Organizações"] == 0 else ATENCAO
 
 
-cobertura["Situação"] = cobertura.apply(situacao, axis=1)
+cobertura["Prioridade"] = cobertura.apply(prioridade, axis=1)
+ordem = {ALTA: 0, ATENCAO: 1, SEM: 2}
+cobertura = cobertura.assign(_ordem=cobertura["Prioridade"].map(ordem)).sort_values(
+    ["_ordem", "Urgentes", "Notícias"], ascending=[True, False, False]
+)
 
 if cobertura["Notícias"].sum() == 0:
     st.info("Ainda não há notícias. Clique em “Buscar notícias de todos os estados” no topo da página.")
 else:
-    col_f1, col_f2 = st.columns(2)
-    escolhidos = col_f1.multiselect(
-        "Estados", list(config.ESTADOS), default=list(config.ESTADOS), format_func=lambda s: f"{s} - {config.ESTADOS[s]}"
-    )
-    filtro = col_f2.radio(
-        "Mostrar", ["Todos", "⚠️ Sem organização cadastrada", "Com organização"], horizontal=True
-    )
-    visao = cobertura[cobertura["UF"].isin(escolhidos)]
-    if filtro != "Todos":
-        visao = visao[visao["Situação"] == filtro]
-
-    sem_org = cobertura[cobertura["Situação"] == "⚠️ Sem organização cadastrada"]
-    if not sem_org.empty:
+    prioritarios = cobertura[cobertura["Prioridade"] == ALTA]
+    if prioritarios.empty:
+        st.success("Nenhum estado tem notícia urgente sem organização cadastrada.")
+    else:
         st.warning(
-            "Estados com notícias sobre o tema, mas **sem organização estadual cadastrada**: "
-            + ", ".join(sem_org["Estado"])
-            + ". É onde vale buscar novas organizações para a base."
+            "Prioridade alta (notícia urgente e **nenhuma organização estadual**): "
+            + ", ".join(prioritarios["Estado"])
+            + "."
         )
+    st.dataframe(
+        cobertura[["Estado", "Urgentes", "Notícias", "Organizações", "Prioridade"]],
+        hide_index=True,
+        use_container_width=True,
+    )
+
+    uf = st.selectbox(
+        "Veja um estado em detalhe",
+        list(cobertura["UF"]),
+        format_func=lambda s: f"{s} - {config.ESTADOS[s]}",
+        key="painel_uf",
+    )
+    do_estado = noticias_estado[noticias_estado["UF"] == uf]
+    urgentes = do_estado[do_estado["Urgente"]]
+
+    col_n, col_o = st.columns(2)
+    with col_n:
+        st.markdown(f"**Notícias urgentes em {config.ESTADOS[uf]}**")
+        if urgentes.empty:
+            st.info("Nenhuma manchete com sinal de urgência. O resumo abaixo usará todas as notícias do estado.")
+        else:
+            st.dataframe(
+                urgentes[["Título", "Fonte", "Data", "Link"]],
+                hide_index=True,
+                use_container_width=True,
+                column_config={"Link": st.column_config.LinkColumn("Link")},
+            )
+    with col_o:
+        st.markdown(f"**Organizações que podem atender {config.ESTADOS[uf]}**")
+        orgs_uf = cliente_api.organizacoes(uf=uf)
+        if orgs_uf.empty:
+            st.warning("Nenhuma organização cadastrada para este estado.")
+        else:
+            st.dataframe(orgs_uf[["Nome", "Tipo", "UF"]], hide_index=True, use_container_width=True)
+
+    st.markdown("**Resumo com IA**")
+    st.caption(
+        "O modelo local resume as manchetes urgentes do estado (ou todas, se não houver urgentes). "
+        "Na primeira vez o modelo é baixado e pode levar alguns minutos."
+    )
+    if st.button("✨ Gerar resumo com o modelo local", disabled=do_estado.empty):
+        try:
+            with st.spinner("Gerando..."):
+                resultado = cliente_api.gerar_resumo(uf, "padrao", somente_urgentes=not urgentes.empty)
+        except cliente_api.ApiErro as erro:
+            st.error(f"Erro {erro.status}: {erro.detalhe}")
+        else:
+            st.success(resultado["resumo"])
+            st.caption(f"{resultado['modelo']} · {resultado['noticias_usadas']} notícias · {resultado['tempo_segundos']} segundos")
+
+
+with st.expander("Resumos já gerados"):
+    historico = cliente_api.resumos(limite=50)
+    if historico.empty:
+        st.info("Nenhum resumo gerado ainda.")
     else:
-        st.success("Todos os estados com notícias já têm ao menos uma organização cadastrada.")
-
-    ordenada = visao.sort_values(["Organizações", "Notícias"], ascending=[True, False])
-    st.dataframe(ordenada.drop(columns="UF"), hide_index=True, use_container_width=True)
-    st.bar_chart(ordenada.set_index("Estado")[["Notícias", "Organizações"]])
-
-
-# ------------------------------------------------------------ 4. resumo com IA
-st.subheader("4. Resumo das notícias com IA")
-st.write("O modelo local lê as manchetes salvas do estado e escreve um resumo. Você escolhe para quem o resumo é escrito.")
-
-ROTULOS = {"padrao": "Resumo padrão (3 frases)", "gestor": "Para o gestor público", "topicos": "Em tópicos"}
-col_uf, col_estilo = st.columns(2)
-uf = col_uf.selectbox("Estado", sorted(config.ESTADOS), format_func=lambda s: f"{s} - {config.ESTADOS[s]}", key="painel_uf")
-estilo = col_estilo.radio("Estilo do resumo", list(ROTULOS), format_func=ROTULOS.get, horizontal=True)
-
-do_estado = noticias_estado[noticias_estado["UF"] == uf]
-if do_estado.empty:
-    st.info(f"Não há notícias salvas para {config.ESTADOS[uf]}. Colete antes na página Notícias.")
-else:
-    with st.expander(f"Manchetes que serão resumidas ({min(len(do_estado), 12)} de {len(do_estado)})"):
-        for titulo in do_estado["Título"].head(12):
-            st.write(f"- {titulo}")
-
-if st.button("✨ Gerar resumo com o modelo local", disabled=do_estado.empty):
-    try:
-        with st.spinner("Gerando... Na primeira vez o modelo é baixado e pode levar vários minutos."):
-            resultado = cliente_api.gerar_resumo(uf, estilo)
-    except cliente_api.ApiErro as erro:
-        st.error(f"Erro {erro.status}: {erro.detalhe}")
-    else:
-        st.success(resultado["resumo"])
-        st.caption(f"{resultado['modelo']} · {resultado['noticias_usadas']} notícias · {resultado['tempo_segundos']} segundos")
-
-historico = cliente_api.resumos(limite=50)
-st.markdown("**Resumos já gerados**")
-if historico.empty:
-    st.info("Nenhum resumo gerado ainda.")
-else:
-    st.dataframe(historico, hide_index=True, use_container_width=True)
-    st.download_button("⬇️ Baixar resumos em CSV", historico.to_csv(index=False).encode("utf-8"), "resumos_alimenta_mais.csv", "text/csv")
+        st.dataframe(historico, hide_index=True, use_container_width=True)
+        st.download_button("⬇️ Baixar resumos em CSV", historico.to_csv(index=False).encode("utf-8"), "resumos_alimenta_mais.csv", "text/csv")
 
 st.caption("Alimenta+ contribui para o ODS 2 (Fome Zero) e o ODS 12 (Consumo e Produção Responsáveis, meta 12.3).")

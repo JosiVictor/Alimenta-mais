@@ -145,9 +145,10 @@ def processar_texto(texto: str, tarefa: str = "resumo", pergunta: str | None = N
 
 
 # --------------------------------------------------------------------- resumos
-def gerar_resumo(uf: str, estilo: str = "padrao") -> dict:
-    """A API junta as notícias do estado, pede o resumo ao modelo e guarda o resultado."""
-    return _chamar("POST", "/resumos/gerar", json={"uf": uf, "estilo": estilo}, timeout=900)
+def gerar_resumo(uf: str, estilo: str = "padrao", somente_urgentes: bool = False) -> dict:
+    """A API junta as notícias do estado (só as urgentes, se pedido), pede o resumo ao modelo e guarda o resultado."""
+    corpo = {"uf": uf, "estilo": estilo, "somente_urgentes": somente_urgentes}
+    return _chamar("POST", "/resumos/gerar", json=corpo, timeout=900)
 
 
 def resumos(uf: str | None = None, limite: int = 100) -> pd.DataFrame:

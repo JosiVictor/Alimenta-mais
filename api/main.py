@@ -14,7 +14,7 @@ import requests
 from fastapi import FastAPI, HTTPException, Query, status
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-from alimenta import coleta, config, dados, llm_local, llm_prep
+from alimenta import coleta, config, dados, llm_local, llm_prep, urgencia
 
 app = FastAPI(
     title="API Alimenta+",
@@ -24,7 +24,7 @@ app = FastAPI(
 
 Tipo = Literal["Doação", "Excedente"]
 Tarefa = Literal["resumo", "pergunta_resposta"]
-Estilo = Literal["padrao", "gestor", "topicos"]
+Estilo = Literal["padrao", "gestor", "topicos", "urgencia"]
 
 logger = logging.getLogger("alimenta.api")
 
@@ -276,6 +276,11 @@ class PedidoResumo(BaseModel):
     uf: str = Field(examples=["AM"], description="Sigla do estado cujas notícias serão resumidas.")
     estilo: Estilo = Field(default="padrao", description="'padrao', 'gestor' (para o gestor público) ou 'topicos'.")
     limite_noticias: int = Field(default=12, ge=3, le=30, description="Quantas notícias (as mais recentes salvas) entram no resumo.")
+    somente_urgentes: bool = Field(
+        default=False,
+        description="Se verdadeiro, resume só as manchetes com sinal de urgência (fome, calamidade, emergência...) "
+                    "e usa o estilo 'urgencia'.",
+    )
 
     @field_validator("uf")
     @classmethod
@@ -300,19 +305,25 @@ class ResumoGerado(BaseModel):
           responses={404: {"model": ErroResposta, "description": "Não há notícias salvas para o estado."}, **ERROS_LLM},
           summary="Resume as notícias salvas de um estado com o modelo local e guarda o resultado")
 async def gerar_resumo(pedido: PedidoResumo) -> dict:
-    noticias = dados.carregar_noticias(uf=pedido.uf, limite=pedido.limite_noticias)
+    noticias = dados.carregar_noticias(uf=pedido.uf)
+    estilo = pedido.estilo
+    if pedido.somente_urgentes:
+        noticias = noticias[urgencia.marcar(noticias["Título"])]
+        estilo = "urgencia"
+    noticias = noticias.head(pedido.limite_noticias).reset_index(drop=True)
     if noticias.empty:
+        tipo = "notícias urgentes" if pedido.somente_urgentes else "notícias"
         raise HTTPException(
             status_code=404,
-            detail=f"Não há notícias salvas para {pedido.uf}. Colete antes (POST /noticias/coletar).",
+            detail=f"Não há {tipo} salvas para {pedido.uf}. Colete antes (POST /noticias/coletar).",
         )
     texto = "\n".join(f"- {titulo}" for titulo in noticias["Título"])
-    mensagens = llm_prep.mensagens("resumo", texto, estilo=pedido.estilo)
+    mensagens = llm_prep.mensagens("resumo", texto, estilo=estilo)
     resposta, tempo = await _executar_llm(mensagens, 200)
 
     registro = {
         "uf": pedido.uf,
-        "estilo": pedido.estilo,
+        "estilo": estilo,
         "resumo": resposta,
         "modelo": llm_local.nome_modelo(),
         "noticias_usadas": len(noticias),

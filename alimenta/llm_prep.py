@@ -31,6 +31,11 @@ ESTILOS = {
         "o que pode ser feito para reduzir o desperdício ou ampliar as doações de alimentos."
     ),
     "topicos": "Liste de 3 a 5 tópicos curtos com os principais fatos do texto, um por linha, começando cada linha com '- '.",
+    # Usado pelo Painel nas notícias urgentes (fome, calamidades, emergências).
+    "urgencia": (
+        "Resuma em até 3 frases os problemas urgentes ligados à alimentação (como fome, calamidades ou "
+        "emergências) que o texto aponta e em quais lugares acontecem."
+    ),
 }
 
 _SISTEMA = "Você é um assistente que escreve em português do Brasil, de forma clara e objetiva."

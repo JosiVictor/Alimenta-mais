@@ -4,41 +4,52 @@ import streamlit as st
 from alimenta import cliente_api, config
 
 st.set_page_config(page_title="Organizações | Alimenta+", page_icon="🤝", layout="wide")
-st.title("🤝 Organizações")
+st.title("🤝 Organizações e pontos de doação")
 
 if "aviso" in st.session_state:
     st.success(st.session_state.pop("aviso"))
 
-df = cliente_api.organizacoes()
+aba_buscar, aba_cadastrar = st.tabs(["🔎 Encontrar", "➕ Cadastrar"])
 
-col_uf, col_tipo = st.columns(2)
-uf = col_uf.selectbox("Estado", ["Todos"] + sorted(config.ESTADOS))
-tipos = col_tipo.multiselect("Mostrar", config.TIPOS, default=config.TIPOS)
+# ----------------------------------------------------------------- encontrar: mapa + lista
+with aba_buscar:
+    col_uf, col_tipo = st.columns(2)
+    uf = col_uf.selectbox("Estado", ["Todos"] + sorted(config.ESTADOS))
+    tipos = col_tipo.multiselect("Mostrar", config.TIPOS, default=config.TIPOS)
+    uf_filtro = None if uf == "Todos" else uf
 
-resultado = cliente_api.organizacoes(uf=None if uf == "Todos" else uf, tipos=tipos)
+    st.subheader("No mapa")
+    pontos = cliente_api.pontos(uf=uf_filtro, tipos=tipos)
+    if pontos.empty:
+        st.info("Nenhum ponto encontrado para esse filtro.")
+    else:
+        cores = {"Excedente": "#E4572E", "Doação": "#2E9E5B"}
+        st.map(pontos.assign(cor=pontos["Tipo"].map(cores)), latitude="lat", longitude="lon", color="cor", size=20000)
+        st.caption("🟠 Excedente   🟢 Doação   ·   as posições são aproximadas (capital de cada estado).")
 
-if resultado.empty:
-    st.info("Nenhuma organização encontrada.")
-else:
-    st.dataframe(
-        resultado,
-        hide_index=True,
-        use_container_width=True,
-        column_config={"Site": st.column_config.LinkColumn("Site")},
+    st.subheader("Em lista")
+    base = cliente_api.organizacoes()
+    resultado = cliente_api.organizacoes(uf=uf_filtro, tipos=tipos)
+    if resultado.empty:
+        st.info("Nenhuma organização encontrada.")
+    else:
+        st.dataframe(
+            resultado,
+            hide_index=True,
+            use_container_width=True,
+            column_config={"Site": st.column_config.LinkColumn("Site")},
+        )
+    st.caption(f"{len(resultado)} organização(ões) exibida(s) de {len(base)} na base.")
+    st.download_button(
+        "⬇️ Baixar base completa em CSV",
+        base.to_csv(index=False).encode("utf-8"),
+        "organizacoes_alimenta_mais.csv",
+        "text/csv",
     )
-st.caption(f"{len(resultado)} organização(ões) exibida(s) de {len(df)} na base.")
 
-st.download_button(
-    "⬇️ Baixar base completa em CSV",
-    df.to_csv(index=False).encode("utf-8"),
-    "organizacoes_alimenta_mais.csv",
-    "text/csv",
-)
-
-st.divider()
-aba_form, aba_csv = st.tabs(["➕ Adicionar organização", "📁 Importar CSV"])
-
-with aba_form:
+# ----------------------------------------------------------------- cadastrar
+with aba_cadastrar:
+    st.subheader("Adicionar uma organização")
     with st.form("nova_organizacao", clear_on_submit=True):
         nome = st.text_input("Nome")
         tipo = st.selectbox("Tipo", config.TIPOS)
@@ -55,7 +66,7 @@ with aba_form:
             st.session_state["aviso"] = f"'{nome.strip()}' foi adicionada e salva na base."
             st.rerun()
 
-with aba_csv:
+    st.subheader("Ou importar várias de uma vez")
     st.write("O CSV precisa ter as colunas **Nome**, **Tipo** e **UF** (e, se quiser, *Como ajudar* e *Site*).")
     arquivo = st.file_uploader("Escolha um arquivo CSV", type="csv")
     if arquivo and st.button("Importar"):

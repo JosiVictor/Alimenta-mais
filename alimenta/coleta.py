@@ -39,12 +39,26 @@ def resumir_municipios(municipios: list[dict]) -> pd.DataFrame:
     return pd.DataFrame(linhas, columns=["Município", "Mesorregião", "Microrregião"])
 
 
-def buscar_noticias(uf: str, limite: int = 8, timeout: int = 10) -> pd.DataFrame:
-    nome_estado = config.ESTADOS[uf]
-    termo = quote(f"desperdício alimentos doação {nome_estado}")
-    resposta = requests.get(URL_NOTICIAS.format(termo=termo), headers=CABECALHOS, timeout=timeout)
+def _buscar_rss(termo: str, uf: str, limite: int, timeout: int) -> pd.DataFrame:
+    resposta = requests.get(URL_NOTICIAS.format(termo=quote(termo)), headers=CABECALHOS, timeout=timeout)
     resposta.raise_for_status()
     return interpretar_rss(resposta.content, uf, limite)
+
+
+def buscar_noticias(uf: str, limite: int = 8, timeout: int = 10) -> pd.DataFrame:
+    """Notícias do estado: uma busca geral (desperdício e doação) e outra de urgência (fome, calamidades).
+
+    O limite vale para cada busca. Se a busca de urgência falhar, ficam só as notícias da busca geral.
+    """
+    nome_estado = config.ESTADOS[uf]
+    geral = _buscar_rss(f"desperdício alimentos doação {nome_estado}", uf, limite, timeout)
+    try:
+        urgentes = _buscar_rss(
+            f"alimentos (fome OR calamidade OR emergência OR enchente OR seca) {nome_estado}", uf, limite, timeout
+        )
+    except requests.RequestException:
+        return geral
+    return pd.concat([geral, urgentes], ignore_index=True).drop_duplicates(subset="Link")
 
 
 def interpretar_rss(conteudo: bytes, uf: str, limite: int = 8) -> pd.DataFrame:

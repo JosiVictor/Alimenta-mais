@@ -72,13 +72,3 @@ try:
         st.dataframe(municipios, hide_index=True, use_container_width=True)
 except cliente_api.ApiErro as erro:
     st.warning(erro.detalhe)
-
-st.divider()
-st.subheader("Panorama da base por estado")
-base = cliente_api.organizacoes()
-base = base[base["UF"] != config.NACIONAL]
-if base.empty:
-    st.info("Sem organizações estaduais cadastradas.")
-else:
-    st.bar_chart(base.groupby(["UF", "Tipo"]).size().unstack(fill_value=0))
-
